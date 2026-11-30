@@ -100,6 +100,23 @@ const isPage = (req) =>
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" }
 const signInUrl = (url) => `${PORTAL}/pass?to=${encodeURIComponent(url.href)}`
 
+/**
+ * Feedback-box sends (a Netlify Forms POST naming the "app-feedback" or "feedback"
+ * form) always go through, pass or not, in or out of Canada. They only add a
+ * suggestion for Ben; they read nothing. Without this, a colleague whose pass
+ * is missing or who is travelling just saw "Couldn't send it" (Ben, 2026-11-30).
+ */
+export async function isFeedbackPost(req) {
+  if (req.method !== "POST") return false
+  if (!(req.headers.get("content-type") || "").includes("application/x-www-form-urlencoded")) return false
+  try {
+    const name = new URLSearchParams(await req.clone().text()).get("form-name")
+    return name === "app-feedback" || name === "feedback"
+  } catch {
+    return false
+  }
+}
+
 export default async function parksAccess(req, context) {
   const url = new URL(req.url)
   const site = await siteConfig(url.origin)
@@ -113,6 +130,8 @@ export default async function parksAccess(req, context) {
     }
     return new Response(null, { status: 302, headers: { ...noStore, location: safePath(pass.r), "set-cookie": passCookie(token) } })
   }
+
+  if (await isFeedbackPost(req)) return
 
   const hasPass = !!(await readPass(site.key, readCookie(req), url.origin))
 
