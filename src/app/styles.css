@@ -200,6 +200,8 @@ main { min-width: 0; }
 .sm-map-view .shade { opacity: 0.75; }
 .sm-map-view path.ring { fill: none; stroke: #2b8a3e; stroke-width: 2; }
 .sm-map-view path.wedge { fill: rgba(245, 159, 0, 0.16); stroke: #e8590c; stroke-width: 1; }
+.sm-map-view svg.heat-on path.wedge, .sm-map-view svg.heat-on path.area, .sm-map-view svg.heat-on path.sector { fill: none; }
+.sm-map-view svg.heat-on path.hot { fill: rgba(255, 255, 255, 0.25); }
 .sm-map-view path.area, .sm-map-view path.sector { fill: rgba(224, 49, 49, 0.06); stroke: #c92a2a; stroke-width: 1.2; }
 .sm-map-view path.trail { fill: rgba(25, 113, 194, 0.35); stroke: #1864ab; stroke-width: 1; }
 .sm-map-view path.hot { fill: rgba(250, 176, 5, 0.35); stroke-width: 2.5; }

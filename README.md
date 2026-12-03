@@ -13,6 +13,8 @@ The authoritative brief is `lost-person-mapper-build.md` in the project files. `
 | `packages/geospatial` | Grid, distances, polygon validation and rasterisation, track-length rasterisation, cost-distance (Dijkstra) |
 | `packages/probability-engine` | Distribution invariants, priors (uniform, distance rings with planning-point uncertainty, route corridor, route-weighted, terrain-reachable), scenario mixture, likelihood and no-find updates, cumulative POD, manual adjustments, append-only surface store, evaluation metrics, leakage checks, locked evaluation run |
 | `packages/pod-engine` | Exponential sweep-width POD (planned vs achieved), track assessment, versioned cleaning, gap splitting |
+| `packages/heat-map` | Segment heat map for the search map generator: ring-band and dispersion shares from the behaviour table, terrain fences (cliffs, rivers, lakes) and reflectors (trails, roads, creeks, ridges) with EXERCISE weights, each band scaled back to its share, POA per segment polygon |
+| `scripts/terrain/build_heat_tiles.py` | Builds the terrain class tiles the heat map reads (`public/terrain/heat/`, deployed with the site, not committed) from NRCan CDEM and CanVec |
 | `packages/domain` | Dependency-free SHA-256 and canonical JSON for input hashes |
 | `supabase/migrations` | PostGIS schema for the canonical tables, immutability triggers, row-level security, audit log, and the lock/reveal functions |
 | `supabase/tests` | Role-by-role access, leakage and immutability tests |

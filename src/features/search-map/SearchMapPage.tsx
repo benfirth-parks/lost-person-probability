@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { categories, LPB_CATEGORIES, LPB_TABLE, lookupBehaviour, PERCENTILES, terrains, type BehaviourTable } from '../../../packages/behaviour/src/index.ts';
 import {
+  applySegmentPoa,
   buildSearchMap,
+  localFrame,
   DEFAULT_TRAIL_OPTIONS,
   GENERATOR_VERSION,
   parseTrailFile,
@@ -10,12 +12,15 @@ import {
   type SearchMap,
   type SearchMapInput,
 } from '../../../packages/caltopo-export/src/index.ts';
+import { hashValue } from '../../../packages/domain/src/hash.ts';
 import { formatLatLng, parseCoordinate } from '../../../packages/geospatial/src/coords.ts';
+import { buildHeatSurface, describeSurface, EXERCISE_HEAT_WEIGHTS, poaInPolygons, withTrailLines, type HeatSurface, type TerrainGrid } from '../../../packages/heat-map/src/index.ts';
 import type { IntakeFields, IntakeReader } from '../../../packages/intake/src/index.ts';
 import { BehaviourTablePanel } from './BehaviourTablePanel.tsx';
 import { Intake } from './Intake.tsx';
 import { MapPreview } from './MapPreview.tsx';
 import { insideCoverage, loadRidgeIndex, loadRidgePolygons, type RidgePolygons } from './ridges.ts';
+import { gridSize, insideHeatCoverage, loadHeatIndex, loadTerrainGrid } from './heat.ts';
 import { INITIAL_POD_STATE, SegmentPodPanel, segmentPodsFor, type PodState } from './SegmentPodPanel.tsx';
 
 /**
@@ -55,6 +60,8 @@ interface FormState {
   trailWidth: string;
   trailPiece: string;
   trailRings: string[];
+  /** Work out the probability heat map and each segment's share of it. */
+  heat: boolean;
 }
 
 /** Trail lines read from the planner's file. Kept in memory only. */
@@ -81,6 +88,7 @@ const INITIAL: FormState = {
   trailWidth: String(DEFAULT_TRAIL_OPTIONS.halfWidthM),
   trailPiece: String(DEFAULT_TRAIL_OPTIONS.pieceLengthM / 1000),
   trailRings: ['25', '50', '75'],
+  heat: true,
 };
 
 function toInput(f: FormState, table: BehaviourTable, trails: TrailFile | null, ridges: RidgePolygons | null = null): { input: SearchMapInput; notes: string[] } {
@@ -260,7 +268,74 @@ export function SearchMapPage({ readers }: { readers?: IntakeReader[] } = {}) {
       );
     return e.filter((x) => !(x.startsWith('ring source') && !f.manual && !input.rings.length));
   }, [input, f.manual, f.category, f.terrain, table.name]);
-  const map = useMemo(() => (errors.length ? null : buildSearchMap(input)), [errors, input]);
+  const plainMap = useMemo(() => (errors.length ? null : buildSearchMap(input)), [errors, input]);
+
+  // Heat map: terrain classes around the planning point out to the last ring, loaded from this site.
+  const heatNeed = useMemo(() => {
+    if (!f.heat || !input.rings.length) return null;
+    const { lat, lng } = input.planningPoint;
+    const radiusM = Math.max(...input.rings.map((r) => r.distanceKm * 1000));
+    return Number.isFinite(lat) && Number.isFinite(lng) && radiusM > 0 && radiusM <= 60_000 ? { lat, lng, radiusM } : null;
+  }, [f.heat, input.rings, input.planningPoint.lat, input.planningPoint.lng]);
+  const heatKey = heatNeed && `${heatNeed.lat},${heatNeed.lng},${heatNeed.radiusM}`;
+  const [terrain, setTerrain] = useState<{ key: string; grid: TerrainGrid; source: string } | null>(null);
+  const [heatNote, setHeatNote] = useState('');
+  useEffect(() => {
+    if (!heatNeed) {
+      setHeatNote('');
+      return;
+    }
+    let live = true;
+    setHeatNote('Loading terrain for the heat map…');
+    (async () => {
+      const index = await loadHeatIndex();
+      if (!index) throw new Error('terrain for the heat map is not available on this site');
+      if (!insideHeatCoverage(index, heatNeed.lat, heatNeed.lng)) throw new Error('the planning point is outside the mountain parks the terrain covers; rings and dispersion only');
+      const grid = await loadTerrainGrid(index, heatNeed.lat, heatNeed.lng, heatNeed.radiusM);
+      if (!live) return;
+      setTerrain({ key: heatKey!, grid, source: `${index.source}. ${index.method} (${index.version})` });
+      setHeatNote('');
+    })().catch((e) => {
+      if (!live) return;
+      // Without terrain tiles the heat map still shows the rings and dispersion: a grid with no terrain data.
+      const { n, resM } = gridSize(heatNeed.radiusM);
+      setTerrain({ key: heatKey!, grid: { n, resM, cls: new Uint8Array(n * n), known: new Uint8Array(n * n) }, source: 'none (no terrain data loaded)' });
+      setHeatNote(`Heat map without terrain: ${(e as Error).message}.`);
+    });
+    return () => {
+      live = false;
+    };
+  }, [heatKey]);
+  const surface = useMemo<HeatSurface | null>(() => {
+    if (!f.heat || !terrain || terrain.key !== heatKey) return null;
+    const frame = localFrame(input.planningPoint);
+    const grid = trails?.lines.length ? withTrailLines(terrain.grid, trails.lines.map((l) => l.map(frame.toXY))) : terrain.grid;
+    try {
+      return buildHeatSurface({ rings: input.rings, dispersion: input.dispersion, bearingDeg: input.travelBearingDeg, grid, weights: EXERCISE_HEAT_WEIGHTS });
+    } catch {
+      return null;
+    }
+  }, [f.heat, terrain, heatKey, trails, input.rings, input.dispersion, input.travelBearingDeg, input.planningPoint.lat, input.planningPoint.lng]);
+  // Each segment's share of the heat map, written into the file as its title and fill colour.
+  const segmentPoa = useMemo(() => {
+    if (!plainMap || !surface) return null;
+    const frame = localFrame(input.planningPoint);
+    const segs = plainMap.features.filter((x) => x.properties.class === 'Assignment' && x.geometry?.type === 'Polygon');
+    const polys = segs.map((x) => (x.geometry as { coordinates: number[][][] }).coordinates.map((r) => r.map((c) => frame.toXY({ lng: c[0]!, lat: c[1]! }))));
+    const shares = poaInPolygons(surface, polys);
+    const ringArea = (r: { x: number; y: number }[]) => Math.abs(r.reduce((a, p, i) => (i ? a + r[i - 1]!.x * p.y - p.x * r[i - 1]!.y : a), 0)) / 2;
+    const out: Record<string, { poa: number; areaKm2: number }> = {};
+    segs.forEach((x, i) => {
+      const areaM2 = polys[i]!.reduce((a, r, k) => a + (k ? -1 : 1) * ringArea(r), 0);
+      out[x.id] = { poa: shares[i]!, areaKm2: areaM2 / 1e6 };
+    });
+    return out;
+  }, [plainMap, surface]);
+  const map = useMemo(() => {
+    if (!plainMap || !surface || !segmentPoa || !terrain) return plainMap;
+    const hash = hashValue({ pp: input.planningPoint, rings: input.rings, dispersion: input.dispersion, bearing: input.travelBearingDeg, weights: EXERCISE_HEAT_WEIGHTS, terrain: terrain.source, trails: trails?.lines.length ?? 0 }).slice(0, 16);
+    return applySegmentPoa(plainMap, segmentPoa, describeSurface(surface, EXERCISE_HEAT_WEIGHTS, terrain.source, hash));
+  }, [plainMap, surface, segmentPoa, terrain]);
   const counts = map && {
     rings: map.features.filter((x) => x.geometry?.type === 'LineString').length,
     wedges: map.features.filter((x) => x.geometry?.type === 'Polygon' && x.properties.class === 'Shape').length,
@@ -442,13 +517,25 @@ export function SearchMapPage({ readers }: { readers?: IntakeReader[] } = {}) {
           <RingBands id="sm-trail-rings" chosen={f.trailRings} onChange={(v) => set('trailRings', v)} />
           <p className="cap">Trail inside the ticked ring bands becomes corridor segments T-1, T-2 and so on, cut into pieces of about equal length. Trails drawn in several parts are joined end to end first. The file is read in this browser and goes nowhere else.</p>
 
+          <h3>Probability heat map</h3>
+          <label className="sm-check">
+            <input type="checkbox" checked={f.heat} onChange={(e) => set('heat', e.target.checked)} /> Show where the subject is most likely to be, and each segment's share
+          </label>
+          <p className="cap">
+            Each ring band keeps its share from the table (25, 25, 25 and 20%), split by the dispersion angles when there is a direction of travel. Terrain then moves probability around
+            inside each band: fences (cliffs, rivers and lakes) cut what lies behind them unless it can be walked round, and the ground just in front of a fence, near trails, roads and creeks
+            and on ridges gains. Segment titles get their share (e.g. A-4 18%) and the fill colour shows share per km². What lies past the last ring stays outside.
+          </p>
+          <p className="sm-exercise">The terrain weights are EXERCISE values, not research data. Rings and dispersion come from the table above.</p>
+          {heatNote && <p className="cap" role="status">{heatNote}</p>}
+
           <SegmentPodPanel state={podState} onChange={setPodState} names={segmentNames} />
         </div>
 
         <div className="sm-out">
           {map && counts ? (
             <>
-              <MapPreview map={map} input={input} />
+              <MapPreview map={map} input={input} heat={surface} segmentPoa={segmentPoa} />
               <p className="meta">{counts.rings} rings · {counts.wedges} wedges · {counts.segments} segments{counts.trails ? ` · ${counts.trails} trail segments` : ''} · {GENERATOR_VERSION}</p>
               {table.kind === 'exercise' && !f.manual && <p className="sm-exercise">Exercise values. Load a behaviour table from a real source before using these rings for anything but training.</p>}
               <button className="primary" onClick={download}>Download CalTopo file</button>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from 'react';
-import { localFrame, type CaltopoFeature, type SearchMap, type SearchMapInput } from '../../../packages/caltopo-export/src/index.ts';
+import { formatPoa, localFrame, type CaltopoFeature, type SearchMap, type SearchMapInput } from '../../../packages/caltopo-export/src/index.ts';
+import type { HeatSurface } from '../../../packages/heat-map/src/index.ts';
 
 /**
  * Live map of the file the generator will write, redrawn as the form changes:
@@ -33,10 +34,12 @@ interface Shape {
   label: { x: number; y: number };
   areaKm2?: number;
   pod?: string;
+  poa?: number;
 }
 
 const LAYERS = [
   ['shade', 'Terrain shading'],
+  ['heat', 'Heat map'],
   ['ring', 'Range rings'],
   ['wedge', 'Dispersion'],
   ['segments', 'Area segments'],
@@ -94,12 +97,56 @@ function labelPoint(r: { x: number; y: number }[]): { x: number; y: number } {
   return best;
 }
 
+/** Inferno-like ramp, dark to bright. */
+const RAMP: [number, number, number][] = [
+  [0, 0, 4],
+  [87, 16, 110],
+  [188, 55, 84],
+  [249, 142, 9],
+  [252, 255, 164],
+];
+function ramp(t: number): [number, number, number] {
+  const x = Math.min(1, Math.max(0, t)) * (RAMP.length - 1);
+  const i = Math.min(RAMP.length - 2, Math.floor(x));
+  const f = x - i;
+  const a = RAMP[i]!;
+  const b = RAMP[i + 1]!;
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+/** The heat map as an image: share per cell on a log scale over 2½ orders of magnitude below the 99.5th percentile. */
+function heatImage(s: HeatSurface): string | null {
+  if (typeof document === 'undefined') return null;
+  const vals = Array.from(s.poa).filter((v) => v > 0).sort((a, b) => a - b);
+  if (!vals.length) return null;
+  const vmax = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.995))]!;
+  const vmin = vmax / 300;
+  const cv = document.createElement('canvas');
+  cv.width = s.n;
+  cv.height = s.n;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  const img = ctx.createImageData(s.n, s.n);
+  const span = Math.log(vmax / vmin);
+  for (let i = 0; i < s.poa.length; i++) {
+    const v = s.poa[i]!;
+    if (v <= vmin) continue;
+    const [r, g, b] = ramp(Math.log(v / vmin) / span);
+    img.data[i * 4] = r;
+    img.data[i * 4 + 1] = g;
+    img.data[i * 4 + 2] = b;
+    img.data[i * 4 + 3] = 185;
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv.toDataURL('image/png');
+}
+
 function niceDistance(m: number): number {
   const p = 10 ** Math.floor(Math.log10(m));
   return [5, 2, 1].map((k) => k * p).find((v) => v <= m) ?? p;
 }
 
-export function MapPreview({ map, input }: { map: SearchMap; input: SearchMapInput }) {
+export function MapPreview({ map, input, heat, segmentPoa }: { map: SearchMap; input: SearchMapInput; heat?: HeatSurface | null; segmentPoa?: Record<string, { poa: number }> | null }) {
   const pp = input.planningPoint;
   const frame = useMemo(() => localFrame(pp), [pp.lat, pp.lng]);
   const maxR = Math.max(...input.rings.map((r) => r.distanceKm * 1000));
@@ -128,16 +175,18 @@ export function MapPreview({ map, input }: { map: SearchMap; input: SearchMapInp
         label: kind === 'ring' ? { x: 0, y: Math.min(...ys) } : labelPoint(outer),
         areaKm2: kind === 'ring' ? undefined : Math.abs(xy.reduce((s, r, i) => s + (i === 0 ? 1 : -1) * Math.abs(ringArea(r)), 0)) / 1e6,
         pod: p.responsivePOD ? `${p.resourceType ?? ''} POD ${p.responsivePOD}`.trim() : undefined,
+        poa: segmentPoa?.[f.id]?.poa,
       });
     }
     return out;
-  }, [map, frame]);
+  }, [map, frame, segmentPoa]);
+  const heatUrl = useMemo(() => (heat ? heatImage(heat) : null), [heat]);
 
   // View: centre and width in metres. Reset when the planning point or outer ring changes.
   const fit = () => ({ cx: 0, cy: 0, w: maxR * 2.3 });
   const [view, setView] = useState(fit);
   useEffect(() => setView(fit()), [pp.lat, pp.lng, maxR]);
-  const [layers, setLayers] = useState<Record<Layer, boolean>>({ shade: true, ring: true, wedge: true, segments: true, trail: true, labels: true });
+  const [layers, setLayers] = useState<Record<Layer, boolean>>({ shade: true, heat: true, ring: true, wedge: true, segments: true, trail: true, labels: true });
   const [hover, setHover] = useState<Shape | null>(null);
   const [full, setFull] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -243,6 +292,7 @@ export function MapPreview({ map, input }: { map: SearchMap; input: SearchMapInp
       <div className="sm-map-view" ref={box}>
         <svg
           viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
+          className={heat && heatUrl && layers.heat ? 'heat-on' : undefined}
           role="img"
           aria-label="Live preview of the CalTopo file: rings, wedges and segments around the planning point, north up"
           onPointerDown={onDown}
@@ -257,6 +307,9 @@ export function MapPreview({ map, input }: { map: SearchMap; input: SearchMapInp
           {shadeTiles.map((t) => (
             <image key={t.key} href={`${import.meta.env.BASE_URL}terrain/shade/${t.key}.png`} x={t.x} y={t.y} width={t.w} height={t.h} preserveAspectRatio="none" className="shade" />
           ))}
+          {heat && heatUrl && layers.heat && (
+            <image href={heatUrl} x={(-heat.n * heat.resM) / 2} y={(-heat.n * heat.resM) / 2} width={heat.n * heat.resM} height={heat.n * heat.resM} preserveAspectRatio="none" className="heat" />
+          )}
           {visible.map((s) => (
             <path
               key={s.id}
@@ -291,6 +344,7 @@ export function MapPreview({ map, input }: { map: SearchMap; input: SearchMapInp
           <div className="sm-map-tip" role="status">
             <b>{hover.title}</b>
             {hover.areaKm2 !== undefined && <> · {hover.areaKm2 < 1 ? `${Math.round(hover.areaKm2 * 100)} ha` : `${hover.areaKm2.toFixed(2)} km²`}</>}
+            {hover.poa !== undefined && <> · POA {formatPoa(hover.poa)}{hover.areaKm2 ? `, ${formatPoa(hover.poa / hover.areaKm2)} per km²` : ''}</>}
             {hover.pod && <> · {hover.pod}</>}
           </div>
         )}
@@ -298,6 +352,7 @@ export function MapPreview({ map, input }: { map: SearchMap; input: SearchMapInp
       <p className="cap">
         This is the file as it will import into CalTopo, redrawn as you change the form. Drag to move, scroll or use + and − to zoom, and point at a segment for its size.
         {shade && layers.shade ? ` Shading: ${shade.source}.` : ''}
+        {heat && layers.heat ? ` Heat map: brighter is more probability per area; ${formatPoa(heat.outside)} lies past the last ring. Terrain weights are EXERCISE values.` : ''}
       </p>
     </div>
   );
