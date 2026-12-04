@@ -3,7 +3,7 @@ import type { CaltopoFeature, SearchMap } from './search-map.ts';
 /**
  * Writes each segment's probability of area (POA) into the CalTopo file without
  * any description notes: the share goes in the title ("A-4 18%") and the fill
- * colour shows POA per km² (hotter = more probability for the area). The method
+ * colour shows POA per km² on a rainbow scale (red = most probability for the area, violet = least). The method
  * line goes into the file's provenance, outside the map features.
  *
  * Colour classes are display choices, not data: they split segments by their
@@ -11,10 +11,11 @@ import type { CaltopoFeature, SearchMap } from './search-map.ts';
  */
 export const POA_CLASSES = [
   { atLeast: 0.5, fill: '#FF0000', label: 'half the densest or more' },
-  { atLeast: 0.25, fill: '#FF6600', label: 'a quarter to a half' },
-  { atLeast: 0.1, fill: '#FFAA00', label: 'a tenth to a quarter' },
-  { atLeast: 0.03, fill: '#FFEE00', label: '3% to a tenth' },
-  { atLeast: 0, fill: '#3399FF', label: 'under 3% of the densest' },
+  { atLeast: 0.25, fill: '#FF8C00', label: 'a quarter to a half' },
+  { atLeast: 0.1, fill: '#FFEB00', label: 'a tenth to a quarter' },
+  { atLeast: 0.03, fill: '#28C83C', label: '3% to a tenth' },
+  { atLeast: 0.01, fill: '#1E5AFF', label: '1% to 3%' },
+  { atLeast: 0, fill: '#6E28C8', label: 'under 1% of the densest' },
 ] as const;
 
 /** "18%", "5.9%", "0.4%", "<0.1%". */

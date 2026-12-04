@@ -97,13 +97,15 @@ function labelPoint(r: { x: number; y: number }[]): { x: number; y: number } {
   return best;
 }
 
-/** Inferno-like ramp, dark to bright. */
+/** Rainbow ramp, low to high: violet, blue, cyan, green, yellow, orange, red. */
 const RAMP: [number, number, number][] = [
-  [0, 0, 4],
-  [87, 16, 110],
-  [188, 55, 84],
-  [249, 142, 9],
-  [252, 255, 164],
+  [110, 40, 200],
+  [30, 90, 255],
+  [0, 200, 230],
+  [40, 200, 60],
+  [255, 235, 0],
+  [255, 140, 0],
+  [230, 0, 0],
 ];
 function ramp(t: number): [number, number, number] {
   const x = Math.min(1, Math.max(0, t)) * (RAMP.length - 1);
@@ -352,7 +354,7 @@ export function MapPreview({ map, input, heat, segmentPoa }: { map: SearchMap; i
       <p className="cap">
         This is the file as it will import into CalTopo, redrawn as you change the form. Drag to move, scroll or use + and − to zoom, and point at a segment for its size.
         {shade && layers.shade ? ` Shading: ${shade.source}.` : ''}
-        {heat && layers.heat ? ` Heat map: brighter is more probability per area; ${formatPoa(heat.outside)} lies past the last ring. Terrain weights are EXERCISE values.` : ''}
+        {heat && layers.heat ? ` Heat map: red is the most probability per area, violet the least; ${formatPoa(heat.outside)} lies past the last ring. Terrain weights are EXERCISE values.` : ''}
       </p>
     </div>
   );

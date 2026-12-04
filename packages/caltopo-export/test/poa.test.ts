@@ -21,18 +21,19 @@ describe('formatPoa', () => {
 describe('poaFill', () => {
   it('classes by POA per km² against the densest segment', () => {
     expect(poaFill(10, 10)).toBe('#FF0000');
-    expect(poaFill(3, 10)).toBe('#FF6600');
-    expect(poaFill(0.2, 10)).toBe('#3399FF');
+    expect(poaFill(3, 10)).toBe('#FF8C00');
+    expect(poaFill(0.2, 10)).toBe('#1E5AFF');
+    expect(poaFill(0.05, 10)).toBe('#6E28C8');
   });
 });
 
 describe('applySegmentPoa', () => {
   it('puts the share in the title and the fill colour, records the method, and leaves the input alone', () => {
     const before = JSON.stringify(MAP);
-    // A-1: 0.30 over 1 km² = 0.30/km² (densest). A-2: 0.08 over 2 km² = 0.04/km², 0.13 of the densest → orange-yellow.
+    // A-1: 0.30 over 1 km² = 0.30/km² (densest). A-2: 0.08 over 2 km² = 0.04/km², 0.13 of the densest → yellow.
     const out = applySegmentPoa(MAP, { a1: { poa: 0.3, areaKm2: 1 }, a2: { poa: 0.08, areaKm2: 2 }, r: { poa: 1, areaKm2: 1 } }, 'POA method.');
     expect(out.features[0]!.properties).toMatchObject({ title: 'A-1 30%', letter: 'A-1', fill: '#FF0000', 'fill-opacity': 0.35 });
-    expect(out.features[1]!.properties).toMatchObject({ title: 'A-2 8%', fill: '#FFAA00' });
+    expect(out.features[1]!.properties).toMatchObject({ title: 'A-2 8%', fill: '#FFEB00' });
     expect(out.features[2]!.properties.title).toBe('25% 1 km');
     expect(out.metadata.provenance).toBe('Training. POA method.');
     expect(Object.values(out.features[0]!.properties)).not.toContain(undefined);
